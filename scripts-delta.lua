@@ -3,13 +3,43 @@ local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService") -- Thêm TweenService để làm Animation
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local Terrain = Workspace:FindFirstChildOfClass("Terrain")
 
 local player = Players.LocalPlayer
 local character = player.Character or player.CharacterAdded:Wait()
 local humanoid = character:WaitForChild("Humanoid")
 local rootPart = character:WaitForChild("HumanoidRootPart")
 
+local noclipEnabled = false
+local noclipSavedCollide = {}
+
+local function restoreNoclipCollide()
+    for part, canCollideVal in pairs(noclipSavedCollide) do
+        if part and part.Parent then
+            pcall(function()
+                part.CanCollide = canCollideVal
+            end)
+        end
+    end
+    table.clear(noclipSavedCollide)
+
+    if character then
+        for _, p in ipairs(character:GetDescendants()) do
+            if p:IsA("BasePart") then
+                if p.Name == "HumanoidRootPart" then
+                    p.CanCollide = false
+                elseif p.Name == "Head" or p.Name:find("Torso") or p.Name:find("Leg") or p.Name:find("Foot") or p.Name:find("Arm") or p.Name:find("Hand") then
+                    p.CanCollide = true
+                end
+            end
+        end
+    end
+end
+
 player.CharacterAdded:Connect(function(newChar)
+    table.clear(noclipSavedCollide)
     character = newChar
     humanoid = newChar:WaitForChild("Humanoid")
     rootPart = newChar:WaitForChild("HumanoidRootPart")
@@ -19,18 +49,20 @@ local speedEnabled, speedVal = false, 50
 local jumpEnabled, jumpVal = false, 100
 local flyEnabled, flyVal = false, 50
 local gravityEnabled, gravityVal = false, 196.2
-local noclipEnabled = false
 local antiFlingEnabled = false
 local fullBrightEnabled, fullBrightVal = false, 2
 local infiniteJumpEnabled = false
-local aimbotEnabled, aimbotFOV = false, 150
+local aimbotEnabled, aimbotFOV, aimbotSmooth = false, 150, 0.42
+local teamCheckEnabled = false
 local espEnabled = false
 local hitboxEnabled, hitboxVal = false, 5
 local flyUpState, flyDownState = false, false
+local fixLagEnabled = false
+local fixLagConn = nil
 
 -- Xóa GUI cũ nếu chạy lại script
 for _, gui in pairs(CoreGui:GetChildren()) do
-    if gui.Name == "Tứ chó điên miền tây" then gui:Destroy() end
+    if gui.Name == "tứ xe bò" or gui.Name == "Tứ chó điên miền tây" then gui:Destroy() end
 end
 
 -- TẠO GUI TỔNG
@@ -162,19 +194,21 @@ Scroll.Size = UDim2.new(1, -16, 1, -50)
 Scroll.Position = UDim2.new(0, 8, 0, 42)
 Scroll.BackgroundTransparency = 1
 Scroll.ScrollBarThickness = 4
-Scroll.CanvasSize = UDim2.new(0, 0, 0, 950)
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 1020)
 local UIList = Instance.new("UIListLayout", Scroll)
 UIList.Padding = UDim.new(0, 8)
 
 -- HÀM TẠO CHỨC NĂNG VỚI HOẠT ẢNH (ANIMATION)
-local function createFeatureInput(name, defaultNum, callbackToggle, callbackInput)
+local function createFeatureInput(name, defaultNum, callbackToggle, callbackInput, subToggleText, callbackSubToggle)
+    local hasSubToggle = subToggleText ~= nil and callbackSubToggle ~= nil
+
     local container = Instance.new("Frame", Scroll)
     container.Size = UDim2.new(1, -8, 0, 42)
     container.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
     Instance.new("UICorner", container).CornerRadius = UDim.new(0, 8)
 
     local btn = Instance.new("TextButton", container)
-    btn.Size = UDim2.new(0.65, 0, 1, 0)
+    btn.Size = UDim2.new(hasSubToggle and 0.48 or 0.65, 0, 1, 0)
     btn.BackgroundTransparency = 1
     btn.Text = "   " .. name
     btn.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -182,9 +216,35 @@ local function createFeatureInput(name, defaultNum, callbackToggle, callbackInpu
     btn.Font = Enum.Font.GothamSemibold
     btn.TextXAlignment = Enum.TextXAlignment.Left
 
+    local subBtn
+    if hasSubToggle then
+        subBtn = Instance.new("TextButton", container)
+        subBtn.Size = UDim2.new(0.18, 0, 0.7, 0)
+        subBtn.Position = UDim2.new(0.485, 0, 0.15, 0)
+        subBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+        subBtn.Text = subToggleText
+        subBtn.TextColor3 = Color3.fromRGB(180, 180, 195)
+        subBtn.TextSize = 11
+        subBtn.Font = Enum.Font.GothamBold
+        Instance.new("UICorner", subBtn).CornerRadius = UDim.new(0, 6)
+        local subStroke = Instance.new("UIStroke", subBtn)
+        subStroke.Color = Color3.fromRGB(90, 90, 115)
+        subStroke.Thickness = 1
+
+        local subActive = false
+        subBtn.MouseButton1Click:Connect(function()
+            subActive = not subActive
+            local targetSubBg = subActive and Color3.fromRGB(0, 180, 130) or Color3.fromRGB(20, 20, 25)
+            local targetSubFg = subActive and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 180, 195)
+            TweenService:Create(subBtn, fastTween, {BackgroundColor3 = targetSubBg}):Play()
+            TweenService:Create(subBtn, fastTween, {TextColor3 = targetSubFg}):Play()
+            callbackSubToggle(subActive)
+        end)
+    end
+
     local box = Instance.new("TextBox", container)
-    box.Size = UDim2.new(0.28, 0, 0.7, 0)
-    box.Position = UDim2.new(0.68, 0, 0.15, 0)
+    box.Size = UDim2.new(hasSubToggle and 0.27 or 0.28, 0, 0.7, 0)
+    box.Position = UDim2.new(hasSubToggle and 0.69 or 0.68, 0, 0.15, 0)
     box.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
     box.Text = tostring(defaultNum)
     box.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -289,6 +349,8 @@ createFeatureInput("Aimbot (FOV)", 150, function(state)
     aimbotEnabled = state
 end, function(val)
     aimbotFOV = val
+end, "Đội", function(skipTeammates)
+    teamCheckEnabled = skipTeammates
 end)
 
 createFeatureInput("Nhìn Sáng (FullBright)", 2, function(state)
@@ -332,6 +394,286 @@ end)
 
 createToggle("Noclip (Xuyên tường)", function(state)
     noclipEnabled = state
+    if not state then
+        restoreNoclipCollide()
+    end
+end)
+
+--================ FIX LAG (BẬT TẮT & KHÔI PHỤC MÀU GỐC) ================--
+
+local savedState = {
+    captured = false,
+    lighting = nil,
+    lightingChildren = {},
+    terrain = nil,
+    parts = {},
+    clones = {},
+    effects = {},
+    lights = {},
+    qualityLevel = nil
+}
+
+local function isCharacterPart(obj)
+    local model = obj:FindFirstAncestorOfClass("Model")
+    return model ~= nil and model:FindFirstChildOfClass("Humanoid") ~= nil
+end
+
+local function captureInitialState()
+    if savedState.captured then
+        return
+    end
+    savedState.captured = true
+    savedState.qualityLevel = settings().Rendering.QualityLevel
+
+    savedState.lighting = {
+        GlobalShadows = Lighting.GlobalShadows,
+        FogEnd = Lighting.FogEnd,
+        FogStart = Lighting.FogStart,
+        Brightness = Lighting.Brightness,
+        EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+        EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+        OutdoorAmbient = Lighting.OutdoorAmbient,
+        Ambient = Lighting.Ambient
+    }
+
+    for _, child in ipairs(Lighting:GetChildren()) do
+        if child:IsA("Atmosphere") or child:IsA("PostEffect") or child:IsA("Sky") or child:IsA("Clouds") then
+            table.insert(savedState.lightingChildren, {
+                obj = child,
+                parent = child.Parent
+            })
+        end
+    end
+
+    if Terrain then
+        savedState.terrain = {
+            WaterWaveSize = Terrain.WaterWaveSize,
+            WaterWaveSpeed = Terrain.WaterWaveSpeed,
+            WaterReflectance = Terrain.WaterReflectance,
+            WaterTransparency = Terrain.WaterTransparency,
+            Decoration = Terrain.Decoration
+        }
+    end
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if not isCharacterPart(obj) then
+            if obj:IsA("BasePart") and savedState.parts[obj] == nil then
+                savedState.parts[obj] = {
+                    Color = obj.Color,
+                    Material = obj.Material,
+                    Reflectance = obj.Reflectance,
+                    CastShadow = obj.CastShadow,
+                    TextureID = obj:IsA("MeshPart") and obj.TextureID or nil
+                }
+            elseif (obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("SurfaceAppearance")) and savedState.clones[obj] == nil then
+                local ok, cloned = pcall(function()
+                    return obj:Clone()
+                end)
+                if ok and cloned then
+                    savedState.clones[obj] = {
+                        clone = cloned,
+                        parent = obj.Parent
+                    }
+                end
+            elseif (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles")) and savedState.effects[obj] == nil then
+                savedState.effects[obj] = obj.Enabled
+            elseif (obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")) and savedState.lights[obj] == nil then
+                savedState.lights[obj] = obj.Enabled
+            elseif obj:IsA("SpecialMesh") and savedState.parts[obj] == nil then
+                savedState.parts[obj] = {
+                    TextureId = obj.TextureId
+                }
+            end
+        end
+    end
+end
+
+local function keepColorAndClean(obj)
+    if isCharacterPart(obj) then
+        return
+    end
+
+    if obj:IsA("BasePart") then
+        if savedState.parts[obj] == nil then
+            savedState.parts[obj] = {
+                Color = obj.Color,
+                Material = obj.Material,
+                Reflectance = obj.Reflectance,
+                CastShadow = obj.CastShadow,
+                TextureID = obj:IsA("MeshPart") and obj.TextureID or nil
+            }
+        end
+        obj.Material = Enum.Material.SmoothPlastic
+        obj.Reflectance = 0
+        obj.CastShadow = false
+
+        if obj:IsA("MeshPart") then
+            obj.TextureID = ""
+        end
+    elseif obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("SurfaceAppearance") then
+        if savedState.clones[obj] == nil then
+            local ok, cloned = pcall(function()
+                return obj:Clone()
+            end)
+            if ok and cloned then
+                savedState.clones[obj] = {
+                    clone = cloned,
+                    parent = obj.Parent
+                }
+            end
+        end
+        obj.Parent = nil
+    elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+        if savedState.effects[obj] == nil then
+            savedState.effects[obj] = obj.Enabled
+        end
+        obj.Enabled = false
+    elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+        if savedState.lights[obj] == nil then
+            savedState.lights[obj] = obj.Enabled
+        end
+        obj.Enabled = false
+    elseif obj:IsA("SpecialMesh") then
+        if savedState.parts[obj] == nil then
+            savedState.parts[obj] = {
+                TextureId = obj.TextureId
+            }
+        end
+        obj.TextureId = ""
+    end
+end
+
+local function applyFixLag()
+    captureInitialState()
+
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+    Lighting.FogStart = 9e9
+    Lighting.Brightness = 1.4
+    Lighting.EnvironmentDiffuseScale = 0
+    Lighting.EnvironmentSpecularScale = 0
+    Lighting.OutdoorAmbient = Color3.fromRGB(170, 170, 170)
+    Lighting.Ambient = Color3.fromRGB(170, 170, 170)
+
+    for _, entry in ipairs(savedState.lightingChildren) do
+        if entry.obj and entry.obj.Parent then
+            entry.obj.Parent = nil
+        end
+    end
+
+    if Terrain then
+        Terrain.WaterWaveSize = 0
+        Terrain.WaterWaveSpeed = 0
+        Terrain.WaterReflectance = 0
+        Terrain.WaterTransparency = 0
+        Terrain.Decoration = false
+    end
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        pcall(keepColorAndClean, obj)
+    end
+
+    if not fixLagConn then
+        fixLagConn = Workspace.DescendantAdded:Connect(function(obj)
+            if not fixLagEnabled then return end
+            task.defer(function()
+                pcall(keepColorAndClean, obj)
+            end)
+        end)
+    end
+
+    settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+end
+
+local function restoreOriginalState()
+    if fixLagConn then
+        fixLagConn:Disconnect()
+        fixLagConn = nil
+    end
+
+    if not savedState.captured then
+        return
+    end
+
+    if savedState.lighting then
+        for prop, val in pairs(savedState.lighting) do
+            pcall(function()
+                Lighting[prop] = val
+            end)
+        end
+    end
+
+    for _, entry in ipairs(savedState.lightingChildren) do
+        if entry.obj and entry.parent and entry.parent.Parent then
+            pcall(function()
+                entry.obj.Parent = entry.parent
+            end)
+        end
+    end
+
+    if Terrain and savedState.terrain then
+        for prop, val in pairs(savedState.terrain) do
+            pcall(function()
+                Terrain[prop] = val
+            end)
+        end
+    end
+
+    for obj, data in pairs(savedState.parts) do
+        if obj and obj.Parent then
+            pcall(function()
+                if data.Color ~= nil then obj.Color = data.Color end
+                if data.Material ~= nil then obj.Material = data.Material end
+                if data.Reflectance ~= nil then obj.Reflectance = data.Reflectance end
+                if data.CastShadow ~= nil then obj.CastShadow = data.CastShadow end
+                if data.TextureID ~= nil then obj.TextureID = data.TextureID end
+                if data.TextureId ~= nil then obj.TextureId = data.TextureId end
+            end)
+        end
+    end
+
+    for origObj, entry in pairs(savedState.clones) do
+        if entry.parent and entry.parent.Parent and entry.clone then
+            pcall(function()
+                if origObj and origObj.Parent == nil then
+                    origObj.Parent = entry.parent
+                elseif not origObj or not origObj.Parent then
+                    entry.clone.Parent = entry.parent
+                end
+            end)
+        end
+    end
+
+    for obj, wasEnabled in pairs(savedState.effects) do
+        if obj and obj.Parent then
+            pcall(function()
+                obj.Enabled = wasEnabled
+            end)
+        end
+    end
+
+    for obj, wasEnabled in pairs(savedState.lights) do
+        if obj and obj.Parent then
+            pcall(function()
+                obj.Enabled = wasEnabled
+            end)
+        end
+    end
+
+    if savedState.qualityLevel ~= nil then
+        pcall(function()
+            settings().Rendering.QualityLevel = savedState.qualityLevel
+        end)
+    end
+end
+
+createToggle("Fix Lag (Giữ Màu Gốc)", function(state)
+    fixLagEnabled = state
+    if state then
+        applyFixLag()
+    else
+        restoreOriginalState()
+    end
 end)
 
 -- Xử lý Nhảy vô hạn
@@ -341,6 +683,46 @@ UserInputService.JumpRequest:Connect(function()
     end
 end)
 
+local function isTeammate(otherPlayer)
+    if not teamCheckEnabled then
+        return false
+    end
+    if player.Team ~= nil and otherPlayer.Team ~= nil then
+        return player.Team == otherPlayer.Team
+    end
+    if player.TeamColor ~= nil and otherPlayer.TeamColor ~= nil then
+        return player.TeamColor == otherPlayer.TeamColor
+    end
+    return false
+end
+
+-- Kiểm tra đường ngắm có bị tường/vật cản che khuất hay không
+local function hasLineOfSight(cam, targetPart, targetCharacter)
+    local origin = cam.CFrame.Position
+    local direction = targetPart.Position - origin
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+    local ignoreList = {}
+    if character then
+        table.insert(ignoreList, character)
+    end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character and plr.Character ~= targetCharacter then
+            table.insert(ignoreList, plr.Character)
+        end
+    end
+    rayParams.FilterDescendantsInstances = ignoreList
+
+    local result = Workspace:Raycast(origin, direction, rayParams)
+    if not result then
+        return true
+    end
+
+    return result.Instance:IsDescendantOf(targetCharacter)
+end
+
 -- Hàm tìm người chơi cho Aimbot
 local function getClosestPlayerInFOV(maxFov)
     local target = nil
@@ -349,10 +731,10 @@ local function getClosestPlayerInFOV(maxFov)
     local mousePos = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
     
     for _, p in pairs(Players:GetPlayers()) do
-        if p ~= player and p.Character and p.Character:FindFirstChild("Head") and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then
+        if p ~= player and not isTeammate(p) and p.Character and p.Character:FindFirstChild("Head") and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then
             local head = p.Character.Head
             local screenPoint, onScreen = cam:WorldToScreenPoint(head.Position)
-            if onScreen then
+            if onScreen and screenPoint.Z > 0 and hasLineOfSight(cam, head, p.Character) then
                 local dist = (Vector2.new(screenPoint.X, screenPoint.Y) - mousePos).Magnitude
                 if dist < shortestDist then
                     shortestDist = dist
@@ -371,8 +753,13 @@ RunService.RenderStepped:Connect(function()
     if gravityEnabled then workspace.Gravity = gravityVal end
     
     if noclipEnabled and character then
-        for _, p in pairs(character:GetChildren()) do
-            if p:IsA("BasePart") then p.CanCollide = false end
+        for _, p in ipairs(character:GetDescendants()) do
+            if p:IsA("BasePart") then
+                if noclipSavedCollide[p] == nil then
+                    noclipSavedCollide[p] = p.CanCollide
+                end
+                p.CanCollide = false
+            end
         end
     end
     
@@ -400,8 +787,9 @@ RunService.RenderStepped:Connect(function()
         local targetHead = getClosestPlayerInFOV(aimbotFOV)
         if targetHead then
             local cam = workspace.CurrentCamera
-            local targetCFrame = CFrame.new(cam.CFrame.Position, targetHead.Position)
-            cam.CFrame = cam.CFrame:Lerp(targetCFrame, 0.85)
+            local leadPos = targetHead.Position + (targetHead.AssemblyLinearVelocity * 0.04)
+            local targetCFrame = CFrame.new(cam.CFrame.Position, leadPos)
+            cam.CFrame = cam.CFrame:Lerp(targetCFrame, aimbotSmooth)
         end
     end
     
